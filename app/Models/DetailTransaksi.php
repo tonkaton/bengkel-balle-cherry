@@ -24,11 +24,13 @@ class DetailTransaksi extends Model
         'servis_id',
         'jumlah',
         'harga_saat_beli',
+        'rating',
     ];
 
     protected $casts = [
         'jumlah' => 'integer',
         'harga_saat_beli' => 'integer',
+        'rating' => 'integer',
     ];
 
     /** Transaksi induk baris ini. */

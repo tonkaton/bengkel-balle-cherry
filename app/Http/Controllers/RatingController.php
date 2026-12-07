@@ -6,11 +6,12 @@ use App\Http\Requests\RatingRequest;
 use App\Models\Transaksi;
 use App\Services\RekomendasiService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 /**
- * RatingController - form bintang 1-5 + komentar yang diisi pelanggan
- * setelah checkout.
+ * RatingController - form bintang 1-5 untuk SETIAP item + komentar yang
+ * diisi pelanggan setelah checkout. Rating per item inilah yang dipakai KNN.
  *
  * Perbaikan dibanding versi lama (Laporan Audit Teknis temuan F11): dulu
  * siapa saja bisa mengirim rating atas nama transaksi ORANG LAIN, karena
@@ -35,6 +36,8 @@ class RatingController extends Controller
                 ->with('sukses', 'Transaksi ini sudah pernah diberi rating. Terima kasih!');
         }
 
+        $transaksi->load(['detailTransaksi.produk', 'detailTransaksi.servis']);
+
         return view('storefront.rating', ['transaksi' => $transaksi]);
     }
 
@@ -46,7 +49,21 @@ class RatingController extends Controller
                 ->with('sukses', 'Transaksi ini sudah pernah diberi rating. Terima kasih!');
         }
 
-        $transaksi->ratingKomen()->create($request->validated());
+        $ratingItem = array_map('intval', $request->validated('rating_item'));
+
+        DB::transaction(function () use ($transaksi, $ratingItem, $request) {
+            // Rating per item -> dipakai langsung sebagai vektor rating KNN.
+            foreach ($transaksi->detailTransaksi as $detail) {
+                $detail->update(['rating' => $ratingItem[$detail->id]]);
+            }
+
+            // Rating transaksi = rata-rata rating item (dibulatkan), dipakai
+            // untuk ringkasan di dashboard dan halaman moderasi.
+            $transaksi->ratingKomen()->create([
+                'rating' => (int) round(array_sum($ratingItem) / count($ratingItem)),
+                'komen' => $request->validated('komen'),
+            ]);
+        });
 
         // Data rating baru saja bertambah, jadi wajar kalau katalog
         // rekomendasi langsung diperbarui - dijalankan sinkron di sini

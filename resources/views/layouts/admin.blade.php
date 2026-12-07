@@ -55,6 +55,9 @@
                 <x-admin-nav-link :href="route('admin.rekomendasi.index')" :active="request()->routeIs('admin.rekomendasi.*')">
                     <x-icon.sparkles class="h-5 w-5" /> Log Rekomendasi
                 </x-admin-nav-link>
+                <x-admin-nav-link :href="route('admin.knn.index')" :active="request()->routeIs('admin.knn.*')">
+                    <x-icon.chart class="h-5 w-5" /> Perhitungan KNN
+                </x-admin-nav-link>
                 <x-admin-nav-link :href="route('admin.rating.index')" :active="request()->routeIs('admin.rating.*')">
                     <x-icon.star class="h-5 w-5" /> Rating &amp; Komentar
                 </x-admin-nav-link>

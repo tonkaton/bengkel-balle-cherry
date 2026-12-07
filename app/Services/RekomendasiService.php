@@ -146,26 +146,41 @@ class RekomendasiService
      * Karena aplikasi ini tidak punya akun pelanggan (checkout bersifat
      * anonim, seperti kasir toko biasa), maka "pengguna" yang dipakai untuk
      * KNN adalah TRANSAKSI itu sendiri: satu transaksi yang sudah diberi
-     * rating dianggap mewakili satu "profil selera" - setiap item yang ada
-     * dalam transaksi itu dianggap punya rating yang sama dengan rating
-     * keseluruhan transaksinya. Ini pendekatan yang paling masuk akal dengan
-     * data yang tersedia, tapi tetap sebuah simplifikasi - idealnya tiap
-     * item punya rating sendiri-sendiri, bukan satu rating untuk seluruh
-     * transaksi. Skor pun sudah dihitung dan disebutkan secara jujur pada
-     * BAB II / BAB IV laporan skripsi.
+     * rating dianggap mewakili satu "profil selera". Isi profil itu adalah
+     * rating yang diberikan pelanggan untuk SETIAP item di transaksinya
+     * (rating per item, 1-5 bintang), jadi dua transaksi yang membeli barang
+     * sama tetapi menilainya berbeda akan berjarak lebih jauh.
      */
     private function collaborativeFiltering(string $kunci, int $limit): Collection
     {
+        $hitung = $this->hitungKnn($kunci);
+
+        return $hitung['tetangga'] ? $this->skorMentahMenjadiPersentase($hitung['skor_mentah'], $limit, 'knn') : collect();
+    }
+
+    /**
+     * Seluruh langkah KNN untuk satu item, dikembalikan apa adanya supaya
+     * bisa dipakai menghitung rekomendasi sekaligus ditampilkan di halaman
+     * admin "Perhitungan KNN" (lihat rincianPerhitungan()).
+     *
+     * @return array{vektor: Collection, pemilik: list<int>, kandidat: array<int, array{similarity: float, jarak: float, pembanding: int}>, tetangga: array<int, float>, skor_mentah: array<string, float>, alasan: ?string}
+     */
+    private function hitungKnn(string $kunci): array
+    {
         $vektorRating = $this->ambilVektorRatingPerTransaksi();
+        $hasil = ['vektor' => $vektorRating, 'pemilik' => [], 'kandidat' => [], 'tetangga' => [], 'skor_mentah' => [], 'alasan' => null];
 
         // Transaksi mana saja yang pernah "menilai" item ini (yaitu
         // transaksi yang memuat item ini DAN sudah diberi rating).
         $transaksiPemilikItem = $vektorRating->filter(
             fn (array $vektor) => array_key_exists($kunci, $vektor)
         );
+        $hasil['pemilik'] = $transaksiPemilikItem->keys()->all();
 
         if ($transaksiPemilikItem->count() < self::MINIMAL_TRANSAKSI_PEMBANDING) {
-            return collect();
+            $hasil['alasan'] = 'Transaksi berating yang memuat item ini baru '.$transaksiPemilikItem->count().' (minimal '.self::MINIMAL_TRANSAKSI_PEMBANDING.').';
+
+            return $hasil;
         }
 
         // Hitung similarity antara SETIAP transaksi lain dengan kumpulan
@@ -179,8 +194,8 @@ class RekomendasiService
                 continue; // jangan bandingkan transaksi dengan dirinya sendiri
             }
 
-            $similaritasTerbaik = 0.0;
-            foreach ($transaksiPemilikItem as $vektorPemilik) {
+            $terbaik = null;
+            foreach ($transaksiPemilikItem as $pemilikId => $vektorPemilik) {
                 // Dua transaksi tanpa satu pun item yang sama tidak punya
                 // titik pembanding. Kalau tetap dihitung, jaraknya 0 dan
                 // similarity-nya jadi 1 (paling mirip) - padahal justru
@@ -190,41 +205,85 @@ class RekomendasiService
                 }
 
                 $jarak = $this->jarakEuclidean($vektorPemilik, $vektorLain);
-                $similaritasTerbaik = max($similaritasTerbaik, 1 / (1 + $jarak));
+                $similarity = 1 / (1 + $jarak);
+                if ($terbaik === null || $similarity > $terbaik['similarity']) {
+                    $terbaik = ['similarity' => $similarity, 'jarak' => $jarak, 'pembanding' => $pemilikId];
+                }
             }
 
-            if ($similaritasTerbaik > 0) {
-                $similarityPerTransaksi[$transaksiId] = $similaritasTerbaik;
+            if ($terbaik !== null) {
+                $hasil['kandidat'][$transaksiId] = $terbaik;
+                $similarityPerTransaksi[$transaksiId] = $terbaik['similarity'];
             }
         }
 
         if (empty($similarityPerTransaksi)) {
-            return collect();
+            $hasil['alasan'] = 'Tidak ada transaksi lain yang memiliki item sama dengan transaksi pemilik.';
+
+            return $hasil;
         }
 
         // Ambil K transaksi "tetangga" paling mirip.
         arsort($similarityPerTransaksi);
-        $kTetanggaTerdekat = array_slice($similarityPerTransaksi, 0, self::K_TETANGGA, true);
+        $hasil['tetangga'] = array_slice($similarityPerTransaksi, 0, self::K_TETANGGA, true);
 
         // Kumpulkan item apa saja yang ada di transaksi para tetangga ini
         // (selain item yang sedang kita cari rekomendasinya), sambil
         // menjumlahkan bobot similarity sebagai skor mentahnya.
-        $skorMentahPerItem = [];
-        foreach ($kTetanggaTerdekat as $transaksiId => $similarity) {
+        foreach ($hasil['tetangga'] as $transaksiId => $similarity) {
             foreach ($vektorRating[$transaksiId] as $kunciLain => $ratingTakDipakai) {
                 if ($kunciLain === $kunci) {
                     continue;
                 }
-                $skorMentahPerItem[$kunciLain] = ($skorMentahPerItem[$kunciLain] ?? 0) + $similarity;
+                $hasil['skor_mentah'][$kunciLain] = ($hasil['skor_mentah'][$kunciLain] ?? 0) + $similarity;
             }
         }
 
-        return $this->skorMentahMenjadiPersentase($skorMentahPerItem, $limit, 'knn');
+        return $hasil;
+    }
+
+    /**
+     * Rincian perhitungan untuk halaman admin "Perhitungan KNN": matriks
+     * rating transaksi yang terlibat, jarak & similarity tiap kandidat,
+     * K tetangga terpilih, skor mentah, dan hasil akhirnya. Angka-angkanya
+     * berasal dari fungsi yang sama dengan rekomendasi yang dilihat
+     * pelanggan, jadi yang tampil di sini persis yang dipakai sistem.
+     */
+    public function rincianPerhitungan(string $kunci): array
+    {
+        $h = $this->hitungKnn($kunci);
+        $semuaKunci = collect($h['vektor'])->flatMap(fn (array $v) => array_keys($v))->unique()->values()->all();
+        $item = $this->muatItem($semuaKunci);
+        $kode = DB::table('transaksi')->whereIn('id', $h['vektor']->keys())->pluck('kode_transaksi', 'id');
+        $totalSkor = array_sum($h['skor_mentah']);
+        arsort($h['skor_mentah']);
+
+        return [
+            'kunci' => $kunci,
+            'item' => $item[$kunci] ?? null,
+            'namaItem' => collect($item)->map(fn ($m) => $m->nama)->all(),
+            'kodeTransaksi' => $kode->all(),
+            'vektor' => $h['vektor']->all(),
+            'pemilik' => $h['pemilik'],
+            'kandidat' => $h['kandidat'],
+            'tetangga' => $h['tetangga'],
+            'skorMentah' => $h['skor_mentah'],
+            'totalSkor' => $totalSkor,
+            'alasan' => $h['alasan'],
+            'k' => self::K_TETANGGA,
+            'minimal' => self::MINIMAL_TRANSAKSI_PEMBANDING,
+            'hasil' => $this->rekomendasikanUntukItem($kunci, 3),
+        ];
     }
 
     /**
      * Ambil "vektor rating" tiap transaksi yang sudah dinilai pelanggan.
      * Bentuknya: [transaksi_id => ["p:3" => rating, "s:1" => rating, ...]]
+     *
+     * Nilainya adalah rating per item (detail_transaksi.rating). Untuk data
+     * lama yang dirating sebelum fitur rating per item ada, migrasi sudah
+     * menyalin rating transaksinya ke setiap item; COALESCE hanya pengaman
+     * kalau masih ada baris yang kosong.
      *
      * @return Collection<int, array<string, int>>
      */
@@ -232,11 +291,14 @@ class RekomendasiService
     {
         return DB::table('rating_komen')
             ->join('detail_transaksi', 'rating_komen.transaksi_id', '=', 'detail_transaksi.transaksi_id')
-            ->select('rating_komen.transaksi_id', 'detail_transaksi.produk_id', 'detail_transaksi.servis_id', 'rating_komen.rating')
+            ->select('rating_komen.transaksi_id', 'detail_transaksi.produk_id', 'detail_transaksi.servis_id')
+            ->selectRaw('COALESCE(detail_transaksi.rating, rating_komen.rating) as rating')
+            ->orderBy('rating_komen.transaksi_id')
+            ->orderBy('detail_transaksi.id')
             ->get()
             ->groupBy('transaksi_id')
             ->map(fn (Collection $baris) => $baris
-                ->mapWithKeys(fn ($b) => [$this->kunciDetail($b) => $b->rating])
+                ->mapWithKeys(fn ($b) => [$this->kunciDetail($b) => (int) $b->rating])
                 ->all());
     }
 

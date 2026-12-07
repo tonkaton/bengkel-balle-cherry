@@ -88,17 +88,44 @@ class PembelianTest extends TestCase
         $this->assertSame(48, strlen($transaksi->rating_token));
     }
 
-    public function test_pelanggan_bisa_memberi_rating_lewat_token_yang_valid(): void
+    /** Transaksi dengan dua item (oli & busi) untuk pengujian rating per item. */
+    private function transaksiDuaItem(): array
     {
         $transaksi = Transaksi::factory()->create();
+        $oli = $transaksi->detailTransaksi()->create(['produk_id' => Produk::factory()->create()->id, 'jumlah' => 1, 'harga_saat_beli' => 65000]);
+        $busi = $transaksi->detailTransaksi()->create(['produk_id' => Produk::factory()->create()->id, 'jumlah' => 1, 'harga_saat_beli' => 120000]);
+
+        return [$transaksi, $oli, $busi];
+    }
+
+    public function test_pelanggan_memberi_rating_untuk_setiap_item_lewat_token_yang_valid(): void
+    {
+        [$transaksi, $oli, $busi] = $this->transaksiDuaItem();
+
+        $this->get(route('rating.create', $transaksi->rating_token))->assertOk()
+            ->assertSee($oli->nama_item)->assertSee($busi->nama_item);
 
         $response = $this->post(route('rating.store', $transaksi->rating_token), [
-            'rating' => 5,
+            'rating_item' => [$oli->id => 5, $busi->id => 2],
             'komen' => 'Pelayanan cepat dan ramah.',
         ]);
 
         $response->assertRedirect(route('struk.show', $transaksi));
-        $this->assertDatabaseHas('rating_komen', ['transaksi_id' => $transaksi->id, 'rating' => 5]);
+        $this->assertSame(5, $oli->fresh()->rating);
+        $this->assertSame(2, $busi->fresh()->rating);
+        // rating transaksi = rata-rata item (3,5 dibulatkan menjadi 4)
+        $this->assertDatabaseHas('rating_komen', ['transaksi_id' => $transaksi->id, 'rating' => 4]);
+    }
+
+    public function test_rating_ditolak_kalau_ada_item_yang_belum_diberi_bintang(): void
+    {
+        [$transaksi, $oli] = $this->transaksiDuaItem();
+
+        $this->post(route('rating.store', $transaksi->rating_token), ['rating_item' => [$oli->id => 5]])
+            ->assertSessionHasErrors();
+
+        $this->assertDatabaseCount('rating_komen', 0);
+        $this->assertNull($oli->fresh()->rating);
     }
 
     public function test_token_rating_yang_salah_menghasilkan_404_bukan_membocorkan_transaksi_orang_lain(): void
@@ -118,14 +145,15 @@ class PembelianTest extends TestCase
 
     public function test_transaksi_yang_sama_tidak_bisa_dirating_dua_kali(): void
     {
-        $transaksi = Transaksi::factory()->create();
-        $this->post(route('rating.store', $transaksi->rating_token), ['rating' => 4]);
+        [$transaksi, $oli, $busi] = $this->transaksiDuaItem();
+        $this->post(route('rating.store', $transaksi->rating_token), ['rating_item' => [$oli->id => 4, $busi->id => 4]]);
 
-        $response = $this->post(route('rating.store', $transaksi->rating_token), ['rating' => 1]);
+        $response = $this->post(route('rating.store', $transaksi->rating_token), ['rating_item' => [$oli->id => 1, $busi->id => 1]]);
 
         $response->assertRedirect(route('struk.show', $transaksi));
         $this->assertDatabaseCount('rating_komen', 1);
         $this->assertDatabaseHas('rating_komen', ['rating' => 4]);
+        $this->assertSame(4, $oli->fresh()->rating);
     }
 
     public function test_struk_menggunakan_kode_transaksi_bukan_id_mentah_di_url(): void

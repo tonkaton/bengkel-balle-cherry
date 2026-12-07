@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\BookingController as AdminBookingController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\ExportController;
 use App\Http\Controllers\Admin\KategoriController;
+use App\Http\Controllers\Admin\PerhitunganKnnController;
 use App\Http\Controllers\Admin\ProdukController as AdminProdukController;
 use App\Http\Controllers\Admin\RatingController as AdminRatingController;
 use App\Http\Controllers\Admin\RekomendasiController;
@@ -74,6 +75,8 @@ Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
     Route::patch('booking/{booking}/konfirmasi', [AdminBookingController::class, 'konfirmasi'])->name('booking.konfirmasi');
     Route::patch('booking/{booking}/batal', [AdminBookingController::class, 'batal'])->name('booking.batal');
     Route::post('booking/{booking}/selesaikan', [AdminBookingController::class, 'selesaikan'])->name('booking.selesaikan');
+
+    Route::get('perhitungan-knn', [PerhitunganKnnController::class, 'index'])->name('knn.index');
 
     Route::get('kategori', [KategoriController::class, 'index'])->name('kategori.index');
     Route::post('kategori', [KategoriController::class, 'store'])->name('kategori.store');

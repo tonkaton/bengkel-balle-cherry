@@ -16,9 +16,9 @@
 
                 @if ($item->transaksi)
                     <p class="mt-2 text-xs text-slate-500">
-                        Produk dibeli:
+                        Item dibeli (jumlah, rating per item):
                         <span class="text-emerald-600">
-                            {{ $item->transaksi->detailTransaksi->map(fn ($d) => $d->nama_item.' ('.$d->jumlah.'x)')->implode(', ') }}
+                            {{ $item->transaksi->detailTransaksi->map(fn ($d) => $d->nama_item.' ('.$d->jumlah.'x'.($d->rating ? ', '.$d->rating.'★' : '').')')->implode(', ') }}
                         </span>
                     </p>
                 @endif

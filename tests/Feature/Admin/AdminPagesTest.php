@@ -25,6 +25,8 @@ class AdminPagesTest extends TestCase
             route('admin.rating.index'),
             route('admin.analisis-stok.index'),
             route('admin.rekomendasi.index'),
+            route('admin.knn.index'),
+            route('admin.knn.index', ['item' => 'p:999']),
             route('admin.servis.index'),
             route('admin.servis.create'),
             route('admin.booking.index'),

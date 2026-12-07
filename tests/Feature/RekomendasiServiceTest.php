@@ -212,4 +212,35 @@ class RekomendasiServiceTest extends TestCase
         $this->assertContains('s:'.$servis->id, $untukOli->pluck('kunci'));
         $this->assertSame('servis', $untukOli->firstWhere('kunci', 's:'.$servis->id)['jenis']);
     }
+
+    public function test_rating_per_item_menentukan_jarak_dan_tetangga_knn(): void
+    {
+        // Tiga transaksi pemilik target: target dinilai 5, produk A dinilai 4.
+        $kategori = \App\Models\Kategori::factory()->create();
+        [$target, $a, $b, $c, $d, $e] = Produk::factory()->count(6)->create(['kategori_id' => $kategori->id]);
+        for ($i = 0; $i < 3; $i++) {
+            $t = Transaksi::factory()->create();
+            DetailTransaksi::factory()->create(['transaksi_id' => $t->id, 'produk_id' => $target->id, 'rating' => 5]);
+            DetailTransaksi::factory()->create(['transaksi_id' => $t->id, 'produk_id' => $a->id, 'rating' => 4]);
+            RatingKomen::factory()->create(['transaksi_id' => $t->id, 'rating' => 5]);
+        }
+        // Empat kandidat yang sama-sama membeli A, tetapi menilai A berbeda.
+        $kandidat = [];
+        foreach ([[$b, 4], [$c, 1], [$d, 4], [$e, 3]] as [$produk, $nilai]) {
+            $t = Transaksi::factory()->create();
+            DetailTransaksi::factory()->create(['transaksi_id' => $t->id, 'produk_id' => $a->id, 'rating' => $nilai]);
+            DetailTransaksi::factory()->create(['transaksi_id' => $t->id, 'produk_id' => $produk->id, 'rating' => $nilai]);
+            RatingKomen::factory()->create(['transaksi_id' => $t->id, 'rating' => $nilai]);
+            $kandidat[$produk->id] = $t->id;
+        }
+
+        $rincian = app(RekomendasiService::class)->rincianPerhitungan('p:'.$target->id);
+
+        // d = |4 - 1| = 3 -> similarity 1/(1+3) = 0,25; d = |4 - 3| = 1 -> 0,5
+        $this->assertEqualsWithDelta(0.25, $rincian['kandidat'][$kandidat[$c->id]]['similarity'], 1e-9);
+        $this->assertEqualsWithDelta(0.5, $rincian['kandidat'][$kandidat[$e->id]]['similarity'], 1e-9);
+        // K = 3 tetangga: yang menilai A paling mirip (4, 4, 3); penilai 1 tersisih.
+        $this->assertEqualsCanonicalizing([$kandidat[$b->id], $kandidat[$d->id], $kandidat[$e->id]], array_keys($rincian['tetangga']));
+        $this->assertNotContains($c->id, $rincian['hasil']->pluck('item.id'));
+    }
 }
